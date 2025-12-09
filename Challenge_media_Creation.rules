@@ -1,0 +1,311 @@
+rules_version = '2';
+
+// Firebase Security Rules for Challenge Media Creation (Task 6)
+// These rules govern access to challenge-related media and content creation
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Challenge Media Collection
+    // Stores metadata about challenge-related media (images, videos, stories)
+    match /challenge_media/{mediaId} {
+      // Read: Media can be read by anyone if public, or by challenge participants if private
+      allow read: if resource.data.isPublic == true 
+        || (request.auth != null && (
+          request.auth.uid == resource.data.creatorId
+          || request.auth.uid in resource.data.allowedViewers
+          || (resource.data.challengeId != null && 
+              userIsInChallenge(resource.data.challengeId, request.auth.uid))
+        ));
+      
+      // Create: Only authenticated users can create media
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeMediaData(request.resource.data);
+      
+      // Update: Only creator can update their media
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && validateChallengeMediaUpdate(request.resource.data, resource.data);
+      
+      // Delete: Only creator can delete their media
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Challenge Stories Collection
+    // Stores challenge-focused story content
+    match /challenge_stories/{storyId} {
+      // Read: Stories can be read by followers and challenge participants
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.creatorId
+        || request.auth.uid in resource.data.viewers
+        || (resource.data.challengeId != null && 
+            userIsInChallenge(resource.data.challengeId, request.auth.uid))
+      );
+      
+      // Create: Only authenticated users can create stories
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeStoryData(request.resource.data);
+      
+      // Update: Only creator can update story metadata (not content)
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && validateChallengeStoryUpdate(request.resource.data, resource.data);
+      
+      // Delete: Only creator can delete their stories
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Challenge Posts Collection (Enhanced for Media)
+    // Extends existing posts collection with challenge media support
+    match /posts/{postId} {
+      // Read: Enhanced to support challenge media visibility
+      allow read: if resource.data.isPublic == true 
+        || request.auth != null && (
+          request.auth.uid == resource.data.authorId
+          || (resource.data.isChallengePost == true && 
+              resource.data.challengeId != null &&
+              userIsInChallenge(resource.data.challengeId, request.auth.uid))
+        );
+      
+      // Create: Enhanced validation for challenge posts with media
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.authorId
+        && validateChallengePostData(request.resource.data);
+      
+      // Update: Only author can update, with media validation
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.authorId
+        && validateChallengePostUpdate(request.resource.data, resource.data);
+      
+      // Delete: Only author can delete
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.authorId;
+    }
+    
+    // Challenge Progress Media
+    // Stores progress-specific media and before/after comparisons
+    match /challenge_progress/{progressId}/media/{mediaId} {
+      // Read: Progress media can be read by challenge participants and creator
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.userId
+        || (resource.data.challengeId != null && 
+            userIsInChallenge(resource.data.challengeId, request.auth.uid))
+      );
+      
+      // Create: Only the progress owner can create media
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateProgressMediaData(request.resource.data);
+      
+      // Update: Only the progress owner can update
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+      
+      // Delete: Only the progress owner can delete
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+    }
+  }
+}
+
+// Storage rules for challenge media files
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Challenge Media Storage
+    match /challenge_media/{userId}/{mediaId} {
+      // Read: Media can be read based on Firestore permissions
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || mediaIsPublicOrAccessible(userId, mediaId, request.auth.uid)
+      );
+      
+      // Write: Only the user can upload to their own media folder
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateMediaFile(resource);
+      
+      // Delete: Only the user can delete their own media
+      allow delete: if request.auth != null 
+        && request.auth.uid == userId;
+    }
+    
+    // Challenge Story Media Storage
+    match /challenge_stories/{userId}/{storyId}/{mediaFile} {
+      // Read: Story media follows story permissions
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || storyIsAccessible(userId, storyId, request.auth.uid)
+      );
+      
+      // Write: Only the user can upload story media
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateStoryMediaFile(resource);
+      
+      // Delete: Only the user can delete their story media
+      allow delete: if request.auth != null 
+        && request.auth.uid == userId;
+    }
+    
+    // Challenge Progress Media Storage
+    match /challenge_progress/{userId}/{progressId}/{mediaFile} {
+      // Read: Progress media can be read by challenge participants
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || progressMediaIsAccessible(userId, progressId, request.auth.uid)
+      );
+      
+      // Write: Only the user can upload progress media
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateProgressMediaFile(resource);
+      
+      // Delete: Only the user can delete their progress media
+      allow delete: if request.auth != null 
+        && request.auth.uid == userId;
+    }
+  }
+}
+
+// Helper Functions for Challenge Media Security
+
+// Check if user is participant in a challenge
+function userIsInChallenge(challengeId, userId) {
+  return exists(/databases/$(database)/documents/challenges/$(challengeId)) &&
+    userId in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participants;
+}
+
+// Validate challenge media data
+function validateChallengeMediaData(data) {
+  return data.keys().hasAll(['creatorId', 'mediaType', 'challengeId', 'createdAt'])
+    && data.creatorId is string
+    && data.mediaType in ['image', 'video', 'story', 'progress']
+    && data.challengeId is string
+    && data.createdAt is timestamp
+    && (data.size() <= 10 * 1024 * 1024) // 10MB limit
+    && validateMediaMetadata(data);
+}
+
+// Validate challenge story data
+function validateChallengeStoryData(data) {
+  return data.keys().hasAll(['creatorId', 'storyType', 'challengeId', 'createdAt'])
+    && data.creatorId is string
+    && data.storyType in ['progress', 'milestone', 'invitation', 'completion']
+    && data.challengeId is string
+    && data.createdAt is timestamp
+    && validateStoryContent(data);
+}
+
+// Validate challenge post data with media
+function validateChallengePostData(data) {
+  return data.keys().hasAll(['authorId', 'createdAt'])
+    && data.authorId is string
+    && data.createdAt is timestamp
+    && (data.isChallengePost == true ? validateChallengePostFields(data) : true)
+    && validatePostMediaFields(data);
+}
+
+// Validate challenge-specific post fields
+function validateChallengePostFields(data) {
+  return data.challengeId is string
+    && data.challengeType in ['fitness', 'learning', 'creative', 'lifestyle', 'social', 'professional']
+    && (data.challengeProgressId == null || data.challengeProgressId is string);
+}
+
+// Validate post media fields
+function validatePostMediaFields(data) {
+  return (data.mediaItems == null || 
+    (data.mediaItems is list && data.mediaItems.size() <= 10))
+    && (data.challengeMediaData == null || validateChallengeMediaMetadata(data.challengeMediaData));
+}
+
+// Validate media metadata
+function validateMediaMetadata(data) {
+  return (data.filter == null || data.filter is string)
+    && (data.progressPercentage == null || 
+        (data.progressPercentage is number && 
+         data.progressPercentage >= 0 && 
+         data.progressPercentage <= 1))
+    && (data.beforeAfterType == null || data.beforeAfterType in ['before', 'after', 'comparison']);
+}
+
+// Validate story content
+function validateStoryContent(data) {
+  return (data.textContent == null || 
+          (data.textContent is string && data.textContent.size() <= 500))
+    && (data.templateId == null || data.templateId is string)
+    && (data.backgroundImageUrl == null || data.backgroundImageUrl is string);
+}
+
+// Validate challenge media metadata
+function validateChallengeMediaMetadata(data) {
+  return data is map
+    && (data.mediaType == null || data.mediaType in ['single', 'before_after', 'progress'])
+    && (data.filter == null || data.filter is string)
+    && (data.challengeType == null || data.challengeType is string);
+}
+
+// Validate media file constraints
+function validateMediaFile(resource) {
+  return resource.size < 50 * 1024 * 1024 // 50MB limit
+    && resource.contentType.matches('image/.*|video/.*');
+}
+
+// Validate story media file constraints
+function validateStoryMediaFile(resource) {
+  return resource.size < 20 * 1024 * 1024 // 20MB limit for stories
+    && resource.contentType.matches('image/.*');
+}
+
+// Validate progress media file constraints
+function validateProgressMediaFile(resource) {
+  return resource.size < 30 * 1024 * 1024 // 30MB limit for progress media
+    && resource.contentType.matches('image/.*|video/.*');
+}
+
+// Update validation functions
+function validateChallengeMediaUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.challengeId == oldData.challengeId
+    && newData.mediaType == oldData.mediaType;
+}
+
+function validateChallengeStoryUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.challengeId == oldData.challengeId
+    && newData.storyType == oldData.storyType;
+}
+
+function validateChallengePostUpdate(newData, oldData) {
+  return newData.authorId == oldData.authorId
+    && (newData.challengeId == null || newData.challengeId == oldData.challengeId);
+}
+
+function validateProgressMediaData(data) {
+  return data.keys().hasAll(['userId', 'challengeId', 'progressId', 'createdAt'])
+    && data.userId is string
+    && data.challengeId is string
+    && data.progressId is string
+    && data.createdAt is timestamp;
+}
+
+// Storage helper functions (simplified - would need actual implementation)
+function mediaIsPublicOrAccessible(userId, mediaId, requestUserId) {
+  // This would check Firestore for media accessibility
+  return true; // Simplified for example
+}
+
+function storyIsAccessible(userId, storyId, requestUserId) {
+  // This would check Firestore for story accessibility
+  return true; // Simplified for example
+}
+
+function progressMediaIsAccessible(userId, progressId, requestUserId) {
+  // This would check Firestore for progress media accessibility
+  return true; // Simplified for example
+}

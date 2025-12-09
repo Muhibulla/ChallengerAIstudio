@@ -1,0 +1,307 @@
+rules_version = '2';
+
+// Firebase Security Rules for Task 7: Performance Optimization and Gamification
+// This file contains security rules for challenge performance optimization,
+// gamification features, badges, streaks, and leaderboards
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // User Badges Collection - Task 7 Gamification
+    match /user_badges/{badgeId} {
+      // Read: Users can read their own badges, others can read public badges
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.userId ||
+        resource.data.isPublic == true
+      );
+      
+      // Create: Only system/admin can award badges (server-side only)
+      allow create: if false; // Badges should only be created server-side
+      
+      // Update: Only system/admin can update badges
+      allow update: if false;
+      
+      // Delete: Only system/admin can delete badges
+      allow delete: if false;
+    }
+    
+    // User Streaks Collection - Task 7 Gamification
+    match /user_streaks/{streakId} {
+      // Read: Users can read their own streaks
+      allow read: if request.auth != null && 
+        request.auth.uid == resource.data.userId;
+      
+      // Create: Users can create their own streaks
+      allow create: if request.auth != null && 
+        request.auth.uid == request.resource.data.userId &&
+        validateStreakData(request.resource.data);
+      
+      // Update: Users can update their own streaks
+      allow update: if request.auth != null && 
+        request.auth.uid == resource.data.userId &&
+        validateStreakUpdate(request.resource.data, resource.data);
+      
+      // Delete: Users can delete their own streaks
+      allow delete: if request.auth != null && 
+        request.auth.uid == resource.data.userId;
+    }
+    
+    // User Statistics Collection - Task 7 Gamification
+    match /user_stats/{userId} {
+      // Read: Users can read their own stats, others can read public stats
+      allow read: if request.auth != null && (
+        request.auth.uid == userId ||
+        resource.data.isPublic == true
+      );
+      
+      // Create: Users can create their own stats
+      allow create: if request.auth != null && 
+        request.auth.uid == userId &&
+        validateUserStatsData(request.resource.data);
+      
+      // Update: Users can update their own stats
+      allow update: if request.auth != null && 
+        request.auth.uid == userId &&
+        validateUserStatsUpdate(request.resource.data, resource.data);
+      
+      // Delete: Users can delete their own stats
+      allow delete: if request.auth != null && 
+        request.auth.uid == userId;
+    }
+    
+    // User Preferences Collection - Task 7 Algorithm Personalization
+    match /user_preferences/{userId} {
+      // Read: Users can only read their own preferences
+      allow read: if request.auth != null && 
+        request.auth.uid == userId;
+      
+      // Create: Users can create their own preferences
+      allow create: if request.auth != null && 
+        request.auth.uid == userId &&
+        validateUserPreferencesData(request.resource.data);
+      
+      // Update: Users can update their own preferences
+      allow update: if request.auth != null && 
+        request.auth.uid == userId &&
+        validateUserPreferencesUpdate(request.resource.data, resource.data);
+      
+      // Delete: Users can delete their own preferences
+      allow delete: if request.auth != null && 
+        request.auth.uid == userId;
+    }
+    
+    // User Interactions Collection - Task 7 Algorithm Learning
+    match /user_interactions/{interactionId} {
+      // Read: Users can read their own interactions
+      allow read: if request.auth != null && 
+        request.auth.uid == resource.data.userId;
+      
+      // Create: Users can create their own interactions
+      allow create: if request.auth != null && 
+        request.auth.uid == request.resource.data.userId &&
+        validateInteractionData(request.resource.data);
+      
+      // Update: Users can update their own interactions
+      allow update: if request.auth != null && 
+        request.auth.uid == resource.data.userId;
+      
+      // Delete: Users can delete their own interactions
+      allow delete: if request.auth != null && 
+        request.auth.uid == resource.data.userId;
+    }
+    
+    // Performance Metrics Collection - Task 7 Performance Monitoring
+    match /performance_metrics/{metricId} {
+      // Read: Only authenticated users can read performance metrics
+      allow read: if request.auth != null;
+      
+      // Create: Only system can create performance metrics
+      allow create: if false; // Server-side only
+      
+      // Update: Only system can update performance metrics
+      allow update: if false;
+      
+      // Delete: Only system can delete performance metrics
+      allow delete: if false;
+    }
+    
+    // Cache Statistics Collection - Task 7 Performance Optimization
+    match /cache_statistics/{statId} {
+      // Read: Only authenticated users can read cache statistics
+      allow read: if request.auth != null;
+      
+      // Create: Only system can create cache statistics
+      allow create: if false; // Server-side only
+      
+      // Update: Only system can update cache statistics
+      allow update: if false;
+      
+      // Delete: Only system can delete cache statistics
+      allow delete: if false;
+    }
+    
+    // Leaderboard Entries Collection - Task 7 Gamification
+    match /leaderboard_entries/{entryId} {
+      // Read: All authenticated users can read leaderboard entries
+      allow read: if request.auth != null;
+      
+      // Create: Only system can create leaderboard entries
+      allow create: if false; // Server-side only
+      
+      // Update: Only system can update leaderboard entries
+      allow update: if false;
+      
+      // Delete: Only system can delete leaderboard entries
+      allow delete: if false;
+    }
+    
+    // Validation Functions
+    
+    // Validate streak data
+    function validateStreakData(data) {
+      return data.keys().hasAll(['userId', 'challengeType', 'currentStreak', 'longestStreak', 'lastActivity', 'isActive']) &&
+        data.userId is string &&
+        data.challengeType is string &&
+        data.challengeType in ['fitness', 'learning', 'creative', 'lifestyle', 'social', 'professional'] &&
+        data.currentStreak is number &&
+        data.currentStreak >= 0 &&
+        data.longestStreak is number &&
+        data.longestStreak >= 0 &&
+        data.lastActivity is timestamp &&
+        data.isActive is bool;
+    }
+    
+    // Validate streak update
+    function validateStreakUpdate(newData, oldData) {
+      return newData.userId == oldData.userId &&
+        newData.challengeType == oldData.challengeType &&
+        newData.currentStreak >= 0 &&
+        newData.longestStreak >= oldData.longestStreak &&
+        newData.lastActivity is timestamp;
+    }
+    
+    // Validate user stats data
+    function validateUserStatsData(data) {
+      return data.keys().hasAll(['userName', 'totalCompletedChallenges', 'totalPoints', 'badgeCount']) &&
+        data.userName is string &&
+        data.userName.size() >= 1 &&
+        data.userName.size() <= 50 &&
+        data.totalCompletedChallenges is number &&
+        data.totalCompletedChallenges >= 0 &&
+        data.totalPoints is number &&
+        data.totalPoints >= 0 &&
+        data.badgeCount is number &&
+        data.badgeCount >= 0;
+    }
+    
+    // Validate user stats update
+    function validateUserStatsUpdate(newData, oldData) {
+      return newData.totalCompletedChallenges >= oldData.totalCompletedChallenges &&
+        newData.totalPoints >= oldData.totalPoints &&
+        newData.badgeCount >= oldData.badgeCount;
+    }
+    
+    // Validate user preferences data
+    function validateUserPreferencesData(data) {
+      return data.keys().hasAll(['preferredTypes', 'activeChallengeIds', 'engagedUserIds', 'difficultyPreference', 'durationPreference']) &&
+        data.preferredTypes is list &&
+        data.preferredTypes.size() <= 10 &&
+        data.activeChallengeIds is list &&
+        data.activeChallengeIds.size() <= 50 &&
+        data.engagedUserIds is list &&
+        data.engagedUserIds.size() <= 100 &&
+        data.difficultyPreference in ['easy', 'medium', 'hard', 'expert'] &&
+        data.durationPreference in ['short', 'medium', 'long', 'extended'];
+    }
+    
+    // Validate user preferences update
+    function validateUserPreferencesUpdate(newData, oldData) {
+      return newData.preferredTypes.size() <= 10 &&
+        newData.activeChallengeIds.size() <= 50 &&
+        newData.engagedUserIds.size() <= 100;
+    }
+    
+    // Validate interaction data
+    function validateInteractionData(data) {
+      return data.keys().hasAll(['userId', 'authorId', 'interactionType', 'timestamp']) &&
+        data.userId is string &&
+        data.authorId is string &&
+        data.interactionType in ['like', 'comment', 'share', 'view', 'join_challenge'] &&
+        data.timestamp is timestamp;
+    }
+    
+    // Rate limiting functions
+    function isRateLimited(userId, collection, timeWindow, maxRequests) {
+      return false; // Implement rate limiting logic if needed
+    }
+    
+    // Security helper functions
+    function isValidUserId(userId) {
+      return userId is string && userId.size() > 0 && userId.size() <= 128;
+    }
+    
+    function isValidTimestamp(timestamp) {
+      return timestamp is timestamp && 
+        timestamp > timestamp.date(2024, 1, 1) && 
+        timestamp < timestamp.date(2030, 12, 31);
+    }
+    
+    // Data sanitization functions
+    function sanitizeString(str, maxLength) {
+      return str is string && str.size() <= maxLength;
+    }
+    
+    function sanitizeNumber(num, min, max) {
+      return num is number && num >= min && num <= max;
+    }
+  }
+}
+
+// Cloud Storage Rules for Task 7 Performance Optimization
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Performance logs and metrics storage
+    match /performance_logs/{userId}/{fileName} {
+      // Read: Users can read their own performance logs
+      allow read: if request.auth != null && 
+        request.auth.uid == userId;
+      
+      // Write: Users can write their own performance logs
+      allow write: if request.auth != null && 
+        request.auth.uid == userId &&
+        resource.size < 10 * 1024 * 1024 && // 10MB limit
+        resource.contentType.matches('application/json');
+    }
+    
+    // Badge images and assets
+    match /badge_assets/{fileName} {
+      // Read: All authenticated users can read badge assets
+      allow read: if request.auth != null;
+      
+      // Write: Only admin can upload badge assets
+      allow write: if false; // Admin only via server-side
+    }
+    
+    // Achievement images and assets
+    match /achievement_assets/{fileName} {
+      // Read: All authenticated users can read achievement assets
+      allow read: if request.auth != null;
+      
+      // Write: Only admin can upload achievement assets
+      allow write: if false; // Admin only via server-side
+    }
+    
+    // User avatar images for leaderboards
+    match /user_avatars/{userId}/{fileName} {
+      // Read: All authenticated users can read user avatars
+      allow read: if request.auth != null;
+      
+      // Write: Users can upload their own avatars
+      allow write: if request.auth != null && 
+        request.auth.uid == userId &&
+        resource.size < 5 * 1024 * 1024 && // 5MB limit
+        resource.contentType.matches('image/.*');
+    }
+  }
+}

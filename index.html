@@ -1,0 +1,172 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Challenger</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              // Exact Design System Palette
+              white: '#F2E3D0', // Warm Beige
+              gray: {
+                300: '#D6C8B5', // Muted Beige
+                400: '#BAAE9E',
+                500: '#9E9486',
+                800: '#1C1915',
+                900: '#14110E',
+              },
+              // Remapping standard colors to Brand Palette for utility compatibility
+              yellow: {
+                400: '#F2D64B', 
+                500: '#D9C043',
+              },
+              red: {
+                500: '#F25260',
+                600: '#C03540',
+              },
+              // Custom Brand Keys
+              dark: {
+                bg: '#0D0A07',      // Deep Black
+                card: '#14110E',    // Card Surface
+                surface: '#1C1915'  // Modal/Elevated Surface
+              },
+              brand: {
+                coral: '#F25260',
+                green: '#85D94A',
+                yellow: '#F2D64B',
+                beige: '#F2E3D0',
+                muted: '#D6C8B5',
+                black: '#0D0A07', // Added explicit brand black
+              },
+              // Legacy mappings for backwards compatibility
+              neon: {
+                blue: '#F25260', // Mapping old primary "Blue" to "Coral"
+                pink: '#F2D64B', // Mapping old "Pink" to "Yellow"
+                green: '#85D94A',
+                purple: '#F2D64B'
+              },
+            },
+            fontFamily: {
+              sans: ['Inter', 'sans-serif'],
+            },
+            boxShadow: {
+              'neon-coral': '0 0 20px rgba(242, 82, 96, 0.5)',
+              'neon-yellow': '0 0 20px rgba(242, 214, 75, 0.5)',
+              'neon-green': '0 0 20px rgba(133, 217, 74, 0.5)',
+              'glass': '0 8px 32px 0 rgba(0, 0, 0, 0.37)',
+            },
+            keyframes: {
+              'text-shine': {
+                '0%': {
+                  'background-position': '0% 50%'
+                },
+                '100%': {
+                  'background-position': '200% 50%'
+                },
+              },
+            },
+            animation: {
+              'text-shine': 'text-shine 2s linear infinite',
+            },
+            padding: {
+                'safe': 'env(safe-area-inset-bottom)',
+            }
+          },
+        },
+      }
+    </script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700;900&display=swap" rel="stylesheet">
+    <style>
+      body {
+        font-family: 'Inter', sans-serif;
+        background-color: #0D0A07;
+        color: #F2E3D0;
+      }
+      
+      /* Brand Selection Color */
+      ::selection {
+        background: #F25260;
+        color: #FFFFFF;
+      }
+
+      /* Custom Scrollbar */
+      ::-webkit-scrollbar {
+        width: 6px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #0D0A07; 
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #1C1915; 
+        border-radius: 10px;
+      }
+      ::-webkit-scrollbar-thumb:hover {
+        background: #F25260; 
+      }
+
+      /* Utilities */
+      .custom-scrollbar::-webkit-scrollbar {
+        height: 4px; /* Horizontal scrollbar height */
+        width: 4px;
+      }
+      
+      /* Hide Scrollbar Utility */
+      .scrollbar-hide::-webkit-scrollbar {
+          display: none;
+      }
+      .scrollbar-hide {
+          -ms-overflow-style: none;
+          scrollbar-width: none;
+      }
+      
+      /* Animation Utilities */
+      @keyframes fadeIn {
+        from { opacity: 0; }
+        to { opacity: 1; }
+      }
+      .animate-fadeIn {
+        animation: fadeIn 0.5s ease-out;
+      }
+      
+      @keyframes slideUp {
+        from { transform: translateY(100%); }
+        to { transform: translateY(0); }
+      }
+      .animate-slideUp {
+        animation: slideUp 0.3s ease-out;
+      }
+
+      @keyframes slideLeft {
+        from { transform: translateX(100%); }
+        to { transform: translateX(0); }
+      }
+      .animate-slideLeft {
+        animation: slideLeft 0.3s ease-out;
+      }
+      
+      /* Mobile Safe Area Padding */
+      .pb-safe {
+        padding-bottom: env(safe-area-inset-bottom);
+      }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.2.1",
+    "react/": "https://aistudiocdn.com/react@^19.2.1/",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.31.0",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.1/",
+    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.556.0"
+  }
+}
+</script>
+</head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

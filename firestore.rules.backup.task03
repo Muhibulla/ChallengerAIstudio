@@ -1,0 +1,252 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ======================
+    // Helper Functions
+    // ======================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    // ======================
+    // User Profiles Collection (Simplified for stability)
+    // ======================
+    match /user_profiles/{userId} {
+      // Allow authenticated users to read any profile (simplified for development)
+      allow read: if isAuthenticated();
+      
+      // Allow users to search/list profiles (simplified)
+      allow list: if isAuthenticated();
+      
+      // Allow creation with minimal validation for stability
+      allow create: if isAuthenticated() && isOwner(userId);
+      
+      // Allow updates with minimal validation for stability
+      allow update: if isAuthenticated() && isOwner(userId);
+      
+      // Allow profile deletion
+      allow delete: if isAuthenticated() && isOwner(userId);
+    }
+    
+    // ======================
+    // Follow Relationships Collection (Simplified for stability)
+    // ======================
+    match /follows/{followId} {
+      // Users can read follow relationships they're involved in
+      allow read: if isAuthenticated() && 
+                 (isOwner(resource.data.followerId) || isOwner(resource.data.followingId));
+      
+      // Allow querying follows by followerId or followingId (simplified)
+      allow list: if isAuthenticated();
+      
+      // Users can create follow relationships from themselves
+      allow create: if isAuthenticated() && isOwner(request.resource.data.followerId);
+      
+      // Users can update follow relationships they're involved in (for blocking/muting)
+      allow update: if isAuthenticated() && 
+                   (isOwner(resource.data.followerId) || isOwner(resource.data.followingId));
+      
+      // Users can delete follow relationships they created
+      allow delete: if isAuthenticated() && isOwner(resource.data.followerId);
+    }
+    
+    // ======================
+    // Users Collection (Simplified for stability)
+    // ======================
+    match /users/{userId} {
+      // Allow authenticated users to read any user profile (simplified for development)
+      allow read: if isAuthenticated();
+      
+      // Allow listing users for search functionality
+      allow list: if isAuthenticated();
+      
+      // Allow creation with minimal validation for stability
+      allow create: if isAuthenticated() && isOwner(userId);
+      
+      // Allow updates with minimal validation for stability
+      allow update: if isAuthenticated() && isOwner(userId);
+      
+      // Allow account deletion
+      allow delete: if isAuthenticated() && isOwner(userId);
+      
+      // Following subcollection
+      match /following/{followedUserId} {
+        // Users can read their own following list
+        allow read: if isAuthenticated() && isOwner(userId);
+        
+        // Users can manage their own following list
+        allow create, delete: if isAuthenticated() && isOwner(userId);
+      }
+      
+      // Followers subcollection
+      match /followers/{followerId} {
+        // Users can read their own followers list
+        allow read: if isAuthenticated() && isOwner(userId);
+        
+        // Followers are managed by the following relationship
+        allow create, delete: if isAuthenticated() && isOwner(followerId);
+      }
+    }
+    
+    // ======================
+    // Posts Collection (Social Feed) - Simplified for stability
+    // ======================
+    match /posts/{postId} {
+      // Anyone authenticated can read posts (simplified for development)
+      allow read: if isAuthenticated();
+      
+      // Allow listing posts for feed queries (simplified for development)
+      allow list: if isAuthenticated();
+      
+      // Allow authenticated users to create posts with minimal validation
+      allow create: if isAuthenticated();
+      
+      // Allow post authors to update their posts
+      allow update: if isAuthenticated() && request.auth.uid == resource.data.authorId;
+      
+      // Allow post authors to delete their posts
+      allow delete: if isAuthenticated() && request.auth.uid == resource.data.authorId;
+      
+      // Likes subcollection
+      match /likes/{userId} {
+        // Users can read all likes on posts
+        allow read: if isAuthenticated();
+        
+        // Allow listing likes for like counts
+        allow list: if isAuthenticated();
+        
+        // Users can only create/delete their own likes
+        allow create: if isAuthenticated() && isOwner(userId);
+        allow delete: if isAuthenticated() && isOwner(userId);
+      }
+      
+      // Comments subcollection
+      match /comments/{commentId} {
+        // Users can read comments on posts
+        allow read: if isAuthenticated();
+        
+        // Allow listing comments for pagination
+        allow list: if isAuthenticated();
+        
+        // Users can create comments on posts
+        allow create: if isAuthenticated();
+        
+        // Users can update/delete their own comments
+        allow update: if isAuthenticated() && isOwner(resource.data.authorId);
+        allow delete: if isAuthenticated() && isOwner(resource.data.authorId);
+      }
+      
+      // Shares subcollection
+      match /shares/{userId} {
+        // Users can read shares on posts
+        allow read: if isAuthenticated();
+        
+        // Allow listing shares for share counts
+        allow list: if isAuthenticated();
+        
+        // Users can only create/delete their own shares
+        allow create: if isAuthenticated() && isOwner(userId);
+        allow delete: if isAuthenticated() && isOwner(userId);
+      }
+      
+      // Challenges subcollection
+      match /challenges/{challengeId} {
+        // Users can read challenges on posts
+        allow read: if isAuthenticated();
+        
+        // Allow listing challenges for challenge counts
+        allow list: if isAuthenticated();
+        
+        // Users can create challenges on posts
+        allow create: if isAuthenticated();
+        
+        // Challenge participants can update challenge status
+        allow update: if isAuthenticated() && 
+                     (isOwner(resource.data.challengerId) || isOwner(resource.data.challengedUserId));
+        
+        // Only the challenger can delete challenges
+        allow delete: if isAuthenticated() && isOwner(resource.data.challengerId);
+      }
+    }
+    
+    // ======================
+    // Challenges Collection (Main Collection)
+    // ======================
+    match /challenges/{challengeId} {
+      // Challenge participants can read
+      allow read: if isAuthenticated() && 
+                 (isOwner(resource.data.challengerId) || isOwner(resource.data.challengedUserId));
+      
+      // Users can create challenges
+      allow create: if isAuthenticated() && isOwner(request.resource.data.challengerId);
+      
+      // Challenge participants can update
+      allow update: if isAuthenticated() && 
+                   (isOwner(resource.data.challengerId) || isOwner(resource.data.challengedUserId));
+      
+      // Only the challenger can delete
+      allow delete: if isAuthenticated() && isOwner(resource.data.challengerId);
+    }
+    
+    // ======================
+    // Notifications Collection (Simplified for stability)
+    // ======================
+    match /notifications/{notificationId} {
+      // Users can only read their own notifications
+      allow read: if isAuthenticated() && isOwner(resource.data.receiverId);
+      
+      // Allow querying notifications by receiverId (simplified)
+      allow list: if isAuthenticated();
+      
+      // Users can create notifications for others (simplified)
+      allow create: if isAuthenticated();
+      
+      // Users can update their own notifications (mark as read)
+      allow update: if isAuthenticated() && isOwner(resource.data.receiverId);
+      
+      // Users can delete their own notifications
+      allow delete: if isAuthenticated() && isOwner(resource.data.receiverId);
+    }
+    
+    // ======================
+    // Unique IDs Collection (for tracking used unique identifiers)
+    // ======================
+    match /uniqueIds/{uniqueId} {
+      // No read access for users (server-side only)
+      allow read: if false;
+      
+      // No direct write access for users (Cloud Functions only)
+      allow write: if false;
+    }
+    
+    // ======================
+    // Password Reset Rate Limiting Collection
+    // ======================
+    match /passwordResetAttempts/{email} {
+      // No read access for users (server-side only)
+      allow read: if false;
+      
+      // No direct write access for users (Cloud Functions only)
+      allow write: if false;
+    }
+    
+    // ======================
+    // Analytics Events Collection (Simplified for stability)
+    // ======================
+    match /analytics/{eventId} {
+      // Users can create analytics events for their own actions (simplified)
+      allow create: if isAuthenticated();
+      
+      // No read access to analytics (server-side only)
+      allow read: if false;
+      
+      // No updates or deletes
+      allow update, delete: if false;
+    }
+  }
+}

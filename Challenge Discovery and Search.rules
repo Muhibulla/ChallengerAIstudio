@@ -1,0 +1,246 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================================================
+    // CHALLENGE DISCOVERY AND SEARCH SECURITY RULES
+    // Task 3.1 & 3.2 Implementation - Universal Search with Challenge Focus
+    // ============================================================================
+    
+    // Core Challenges Collection
+    match /challenges/{challengeId} {
+      // Read: Public challenges can be read by anyone, private only by participants
+      allow read: if resource.data.isPublic == true 
+        || (request.auth != null && request.auth.uid in resource.data.participants)
+        || (request.auth != null && request.auth.uid == resource.data.creatorId);
+      
+      // Create: Only authenticated users can create challenges
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeCreation(request.resource.data)
+        && isWithinChallengeCreationRateLimit(request.auth.uid);
+      
+      // Update: Creator can update, participants can join/leave
+      allow update: if request.auth != null && (
+        (request.auth.uid == resource.data.creatorId && validateChallengeUpdate(request.resource.data, resource.data))
+        || (isJoiningChallenge(request.resource.data, resource.data) && canJoinChallenge(resource.data, request.auth.uid))
+        || (isLeavingChallenge(request.resource.data, resource.data) && request.auth.uid in resource.data.participants)
+      );
+      
+      // Delete: Only creator can delete, with restrictions
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && canDeleteChallenge(resource.data);
+    }
+    
+    // Challenge Progress Tracking (Task 3.1 Integration)
+    match /challenges/{challengeId}/progress/{userId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId 
+        || request.auth.uid == get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorId
+        || (get(/databases/$(database)/documents/challenges/$(challengeId)).data.isPublic == true)
+      );
+      
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && request.auth.uid in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participants
+        && validateProgressUpdate(request.resource.data);
+    }
+    
+    // Search History and Analytics (Task 3.2 Integration)
+    match /search_history/{userId} {
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateSearchHistory(request.resource.data);
+    }
+    
+    // Challenge Partner Suggestions Data
+    match /partner_suggestions/{userId} {
+      allow read: if request.auth != null 
+        && (request.auth.uid == userId || isPublicProfile(userId));
+      
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && validatePartnerSuggestionData(request.resource.data);
+    }
+    
+    // Search Analytics and Metrics
+    match /search_analytics/{analyticsId} {
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateSearchAnalytics(request.resource.data);
+      
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.userId
+        || isAdmin(request.auth.uid)
+      );
+    }
+    
+    // Challenge Discovery Cache (Performance Optimization)
+    match /discovery_cache/{cacheKey} {
+      allow read: if request.auth != null;
+      allow write: if false; // Only server can write cache
+    }
+    
+    // Trending Challenges (Public Read-Only)
+    match /trending_challenges/{trendId} {
+      allow read: if true; // Public data
+      allow write: if false; // Only server can update trends
+    }
+  }
+}
+
+// ============================================================================
+// VALIDATION FUNCTIONS
+// ============================================================================
+
+function validateChallengeCreation(data) {
+  return data.keys().hasAll(['title', 'description', 'type', 'creatorId', 'startDate', 'endDate', 'isPublic'])
+    && data.title is string && data.title.size() >= 5 && data.title.size() <= 100
+    && data.description is string && data.description.size() >= 10 && data.description.size() <= 500
+    && data.type in ['fitness', 'learning', 'creative', 'lifestyle', 'social', 'professional']
+    && data.creatorId is string && data.creatorId == request.auth.uid
+    && data.startDate is timestamp && data.endDate is timestamp
+    && data.endDate > data.startDate
+    && data.isPublic is bool
+    && (!data.keys().hasAny(['maxParticipants']) || (data.maxParticipants is number && data.maxParticipants >= 2 && data.maxParticipants <= 1000))
+    && (!data.keys().hasAny(['tags']) || (data.tags is list && data.tags.size() <= 10))
+    && validateChallengeContent(data.title, data.description);
+}
+
+function validateChallengeUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.type == oldData.type
+    && newData.startDate == oldData.startDate
+    && (newData.endDate == oldData.endDate || newData.endDate > request.time)
+    && validateChallengeContent(newData.title, newData.description);
+}
+
+function validateProgressUpdate(data) {
+  return data.keys().hasAll(['userId', 'challengeId', 'completionPercentage', 'lastUpdate'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.challengeId is string
+    && data.completionPercentage is number
+    && data.completionPercentage >= 0 && data.completionPercentage <= 100
+    && data.lastUpdate is timestamp
+    && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 500));
+}
+
+function validateSearchHistory(data) {
+  return data.keys().hasAll(['userId', 'queries', 'lastUpdated'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.queries is list && data.queries.size() <= 100
+    && data.lastUpdated is timestamp;
+}
+
+function validatePartnerSuggestionData(data) {
+  return data.keys().hasAll(['userId', 'interests', 'lastUpdated'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.interests is list && data.interests.size() <= 20
+    && data.lastUpdated is timestamp;
+}
+
+function validateSearchAnalytics(data) {
+  return data.keys().hasAll(['userId', 'searchType', 'query', 'timestamp'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.searchType in ['all', 'challenges', 'users', 'posts', 'events']
+    && data.query is string && data.query.size() <= 100
+    && data.timestamp is timestamp
+    && (!data.keys().hasAny(['resultCount']) || data.resultCount is number);
+}
+
+// ============================================================================
+// BUSINESS LOGIC FUNCTIONS
+// ============================================================================
+
+function canJoinChallenge(challengeData, userId) {
+  return challengeData.status == 'active'
+    && challengeData.participants.size() < challengeData.maxParticipants
+    && challengeData.isPublic == true
+    && !(userId in challengeData.participants)
+    && challengeData.startDate <= request.time
+    && challengeData.endDate > request.time;
+}
+
+function isJoiningChallenge(newData, oldData) {
+  return newData.participants.size() == oldData.participants.size() + 1
+    && request.auth.uid in newData.participants
+    && !(request.auth.uid in oldData.participants)
+    && newData.participants.toSet().difference(oldData.participants.toSet()) == [request.auth.uid].toSet();
+}
+
+function isLeavingChallenge(newData, oldData) {
+  return newData.participants.size() == oldData.participants.size() - 1
+    && !(request.auth.uid in newData.participants)
+    && request.auth.uid in oldData.participants
+    && oldData.participants.toSet().difference(newData.participants.toSet()) == [request.auth.uid].toSet();
+}
+
+function canDeleteChallenge(challengeData) {
+  return challengeData.status in ['draft', 'cancelled']
+    || (challengeData.participants.size() == 0 && challengeData.status == 'active');
+}
+
+function validateChallengeContent(title, description) {
+  // Basic content moderation - check for prohibited words
+  let prohibitedWords = ['spam', 'scam', 'fake', 'illegal'];
+  let titleLower = title.lower();
+  let descLower = description.lower();
+  
+  return !prohibitedWords.hasAny([word, word in titleLower || word in descLower]);
+}
+
+// ============================================================================
+// RATE LIMITING FUNCTIONS
+// ============================================================================
+
+function isWithinChallengeCreationRateLimit(userId) {
+  // Allow up to 5 challenge creations per day per user
+  let rateLimitDoc = get(/databases/$(database)/documents/rate_limits/challenge_creation_$(userId));
+  return !exists(/databases/$(database)/documents/rate_limits/challenge_creation_$(userId))
+    || rateLimitDoc.data.count < 5
+    || rateLimitDoc.data.resetTime < request.time;
+}
+
+// ============================================================================
+// HELPER FUNCTIONS
+// ============================================================================
+
+function isAdmin(userId) {
+  return exists(/databases/$(database)/documents/admin_users/$(userId));
+}
+
+function isPublicProfile(userId) {
+  let userDoc = get(/databases/$(database)/documents/users/$(userId));
+  return userDoc.data.isPublic == true;
+}
+
+// ============================================================================
+// SEARCH-SPECIFIC SECURITY RULES
+// ============================================================================
+
+// Search indexes and cached results
+match /search_indexes/{indexType} {
+  allow read: if request.auth != null;
+  allow write: if false; // Only server can maintain indexes
+}
+
+// Popular search terms (public analytics)
+match /popular_searches/{searchId} {
+  allow read: if true; // Public data for suggestions
+  allow write: if false; // Only server updates
+}
+
+// User search preferences
+match /search_preferences/{userId} {
+  allow read, write: if request.auth != null 
+    && request.auth.uid == userId
+    && validateSearchPreferences(request.resource.data);
+}
+
+function validateSearchPreferences(data) {
+  return data.keys().hasAll(['userId', 'defaultFilters', 'lastUpdated'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.defaultFilters is map
+    && data.lastUpdated is timestamp;
+}

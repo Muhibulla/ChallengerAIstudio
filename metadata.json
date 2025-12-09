@@ -1,0 +1,8 @@
+{
+  "name": "Challenger",
+  "description": "A worldwide platform for self-expression and competitive storytelling. Challenge anyone, anywhere, at anything.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ]
+}

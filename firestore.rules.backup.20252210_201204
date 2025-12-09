@@ -1,0 +1,244 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ======================
+    // Helper Functions
+    // ======================
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+    
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+    
+    function validateAnalyticsEvent(data) {
+      return data.keys().hasAll(['userId', 'eventType', 'timestamp', 'sessionId'])
+        && data.userId is string
+        && data.eventType is string
+        && data.timestamp is timestamp
+        && data.sessionId is string;
+    }
+    
+    function validatePrivacyAuditEvent(data) {
+      return data.keys().hasAll(['userId', 'eventType', 'timestamp'])
+        && data.userId is string
+        && data.eventType is string
+        && data.timestamp is timestamp;
+    }
+    
+    function validateConsentData(data) {
+      return data.keys().hasAll(['consent', 'timestamp', 'consentVersion'])
+        && data.consent is map
+        && data.timestamp is timestamp
+        && data.consentVersion is string;
+    }
+    
+    // ======================
+    // PRIVACY & DATA PROTECTION COLLECTIONS (Task 0.3)
+    // ======================
+    
+    // User Privacy Collection - GDPR/CCPA Compliance
+    match /user_privacy/{userId} {
+      // Users can only read their own privacy data
+      allow read: if isAuthenticated() && isOwner(userId);
+      
+      // Users can create their own privacy records
+      allow create: if isAuthenticated() && isOwner(userId);
+      
+      // Users can update their own privacy settings
+      allow update: if isAuthenticated() && isOwner(userId);
+      
+      // Users can delete their own privacy data (Right to be Forgotten)
+      allow delete: if isAuthenticated() && isOwner(userId);
+      
+      // Consent History Subcollection
+      match /consent_history/{consentId} {
+        // Users can read their own consent history
+        allow read: if isAuthenticated() && isOwner(userId);
+        
+        // Users can create consent records
+        allow create: if isAuthenticated() && isOwner(userId)
+          && validateConsentData(request.resource.data);
+        
+        // Consent history is immutable (no updates or deletes)
+        allow update, delete: if false;
+      }
+    }
+    
+    // Privacy Audit Log Collection - Audit Trail for Compliance
+    match /privacy_audit_log/{auditId} {
+      // Users can read their own audit events
+      allow read: if isAuthenticated() && isOwner(resource.data.userId);
+      
+      // Users can create audit events for their own actions
+      allow create: if isAuthenticated() && isOwner(request.resource.data.userId)
+        && validatePrivacyAuditEvent(request.resource.data);
+      
+      // Audit logs are immutable (no updates or deletes)
+      allow update, delete: if false;
+    }
+    
+    // Analytics Collection - Privacy-Aware Analytics
+    match /analytics/{eventId} {
+      // Users can create analytics events for their own actions (with consent)
+      allow create: if isAuthenticated() 
+        && request.resource.data.userId == request.auth.uid
+        && validateAnalyticsEvent(request.resource.data);
+      
+      // Analytics data is write-only for users (no read access)
+      allow read: if false;
+      
+      // No updates or deletes allowed
+      allow update, delete: if false;
+    }
+    
+    // ======================
+    // ENHANCED USER COLLECTIONS WITH PRIVACY CONTROLS
+    // ======================
+    
+    // Users Collection - Enhanced with Privacy Controls
+    match /users/{userId} {
+      // Users can read profiles based on privacy settings
+      allow read: if isAuthenticated() && (
+        isOwner(userId) || // Own profile
+        !exists(/databases/$(database)/documents/users/$(userId)/privacy/settings) || // No privacy settings = public
+        get(/databases/$(database)/documents/users/$(userId)/privacy/settings).data.profileVisibility == 'public'
+      );
+      
+      // Allow listing users for search (with privacy filtering)
+      allow list: if isAuthenticated();
+      
+      // Users can create their own profile
+      allow create: if isAuthenticated() && isOwner(userId);
+      
+      // Users can update their own profile
+      allow update: if isAuthenticated() && isOwner(userId);
+      
+      // Users can delete their own account (GDPR Right to be Forgotten)
+      allow delete: if isAuthenticated() && isOwner(userId);
+      
+      // Privacy Settings Subcollection
+      match /privacy/{settingId} {
+        // Users can read their own privacy settings
+        allow read: if isAuthenticated() && isOwner(userId);
+        
+        // Users can create/update their privacy settings
+        allow create, update: if isAuthenticated() && isOwner(userId);
+        
+        // Users can delete their privacy settings
+        allow delete: if isAuthenticated() && isOwner(userId);
+      }
+    }
+    
+    // ======================
+    // EXISTING COLLECTIONS (Maintained for Compatibility)
+    // ======================
+    
+    // User Profiles Collection
+    match /user_profiles/{userId} {
+      allow read: if isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(userId);
+      allow update: if isAuthenticated() && isOwner(userId);
+      allow delete: if isAuthenticated() && isOwner(userId);
+    }
+    
+    // Follow Relationships Collection
+    match /follows/{followId} {
+      allow read: if isAuthenticated() && 
+                 (isOwner(resource.data.followerId) || isOwner(resource.data.followingId));
+      allow list: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(request.resource.data.followerId);
+      allow update: if isAuthenticated() && 
+                   (isOwner(resource.data.followerId) || isOwner(resource.data.followingId));
+      allow delete: if isAuthenticated() && isOwner(resource.data.followerId);
+    }
+    
+    // Posts Collection
+    match /posts/{postId} {
+      allow read: if isAuthenticated();
+      allow list: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && request.auth.uid == resource.data.authorId;
+      allow delete: if isAuthenticated() && request.auth.uid == resource.data.authorId;
+      
+      // Post subcollections
+      match /likes/{userId} {
+        allow read, list: if isAuthenticated();
+        allow create, delete: if isAuthenticated() && isOwner(userId);
+      }
+      
+      match /comments/{commentId} {
+        allow read, list: if isAuthenticated();
+        allow create: if isAuthenticated();
+        allow update, delete: if isAuthenticated() && isOwner(resource.data.authorId);
+      }
+      
+      match /shares/{userId} {
+        allow read, list: if isAuthenticated();
+        allow create, delete: if isAuthenticated() && isOwner(userId);
+      }
+    }
+    
+    // Challenges Collection - Enhanced with Privacy Controls
+    match /challenges/{challengeId} {
+      // Read: Public challenges or participants only
+      allow read: if isAuthenticated() && (
+        resource.data.isPublic == true ||
+        request.auth.uid == resource.data.creatorId ||
+        request.auth.uid in resource.data.participants
+      );
+      
+      // List: Allow querying for public challenges
+      allow list: if isAuthenticated();
+      
+      // Create: Authenticated users can create challenges
+      allow create: if isAuthenticated() && 
+        request.auth.uid == request.resource.data.creatorId;
+      
+      // Update: Creator or participants can update
+      allow update: if isAuthenticated() && (
+        request.auth.uid == resource.data.creatorId ||
+        request.auth.uid in resource.data.participants
+      );
+      
+      // Delete: Only creator can delete
+      allow delete: if isAuthenticated() && 
+        request.auth.uid == resource.data.creatorId;
+      
+      // Challenge Progress Subcollection
+      match /progress/{userId} {
+        allow read: if isAuthenticated() && (
+          isOwner(userId) ||
+          request.auth.uid == get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorId
+        );
+        allow write: if isAuthenticated() && isOwner(userId);
+      }
+    }
+    
+    // Notifications Collection
+    match /notifications/{notificationId} {
+      allow read: if isAuthenticated() && isOwner(resource.data.receiverId);
+      allow list: if isAuthenticated();
+      allow create: if isAuthenticated();
+      allow update: if isAuthenticated() && isOwner(resource.data.receiverId);
+      allow delete: if isAuthenticated() && isOwner(resource.data.receiverId);
+    }
+    
+    // ======================
+    // SYSTEM COLLECTIONS (Server-side only)
+    // ======================
+    
+    // Unique IDs Collection
+    match /uniqueIds/{uniqueId} {
+      allow read, write: if false;
+    }
+    
+    // Password Reset Rate Limiting
+    match /passwordResetAttempts/{email} {
+      allow read, write: if false;
+    }
+  }
+}

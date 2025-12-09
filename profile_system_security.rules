@@ -1,0 +1,414 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================================================
+    // PROFILE SYSTEM SECURITY RULES (Task 4.1 & 4.2)
+    // Comprehensive security rules for user profiles, analytics, and social features
+    // ============================================================================
+    
+    // User Profiles Collection
+    match /user_profiles/{userId} {
+      // Users can read their own profile and public profiles
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || resource.data.isPublic == true
+        || isFollowing(request.auth.uid, userId)
+      );
+      
+      // Users can only create and update their own profile
+      allow create: if request.auth != null 
+        && request.auth.uid == userId
+        && validateProfileCreation(request.resource.data);
+      
+      allow update: if request.auth != null 
+        && request.auth.uid == userId
+        && validateProfileUpdate(request.resource.data, resource.data);
+      
+      // Users can delete their own profile (soft delete recommended)
+      allow delete: if request.auth != null 
+        && request.auth.uid == userId;
+    }
+    
+    // User Analytics Events Collection (Task 4.1)
+    match /user_analytics_events/{eventId} {
+      // Users can only create analytics events for themselves
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateAnalyticsEvent(request.resource.data)
+        && isWithinAnalyticsRateLimit(request.auth.uid);
+      
+      // Users can read their own analytics events
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+      
+      // Admin users can read all analytics for insights
+      allow read: if request.auth != null 
+        && isAdmin(request.auth.uid);
+      
+      // No updates or deletes allowed - analytics are immutable
+      allow update, delete: if false;
+    }
+    
+    // Personal Analytics Cache Collection
+    match /analytics_cache/{userId} {
+      // Users can read and write their own analytics cache
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateAnalyticsCache(request.resource.data);
+      
+      // System can write cache for performance optimization
+      allow write: if request.auth != null 
+        && isSystemUser(request.auth.uid);
+    }
+    
+    // User Achievements Collection
+    match /user_achievements/{userId} {
+      // Users can read their own achievements and public achievements
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || resource.data.isPublic == true
+      );
+      
+      // Only system can create/update achievements
+      allow create, update: if request.auth != null 
+        && isSystemUser(request.auth.uid)
+        && validateAchievement(request.resource.data);
+      
+      // No manual deletion of achievements
+      allow delete: if false;
+    }
+    
+    // Social Features - Following/Followers
+    match /user_follows/{followId} {
+      // Users can read follows where they are involved
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.followerId
+        || request.auth.uid == resource.data.followingId
+      );
+      
+      // Users can create follows (follow someone)
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.followerId
+        && validateFollowAction(request.resource.data)
+        && !isBlocked(request.auth.uid, request.resource.data.followingId);
+      
+      // Users can delete their own follows (unfollow)
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.followerId;
+      
+      // No updates allowed - follow/unfollow only
+      allow update: if false;
+    }
+    
+    // User Reports Collection (Task 4.2 - Error Handling & Safety)
+    match /user_reports/{reportId} {
+      // Only the reporter can read their own reports
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.reporterId;
+      
+      // Moderators and admins can read all reports
+      allow read: if request.auth != null 
+        && (isModerator(request.auth.uid) || isAdmin(request.auth.uid));
+      
+      // Users can create reports
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.reporterId
+        && validateUserReport(request.resource.data)
+        && isWithinReportRateLimit(request.auth.uid);
+      
+      // Only moderators can update report status
+      allow update: if request.auth != null 
+        && isModerator(request.auth.uid)
+        && validateReportStatusUpdate(request.resource.data, resource.data);
+      
+      // No deletion of reports for audit trail
+      allow delete: if false;
+    }
+    
+    // User Blocks Collection
+    match /user_blocks/{blockId} {
+      // Users can read their own blocks
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.blockerId;
+      
+      // Users can create blocks
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.blockerId
+        && validateBlockAction(request.resource.data);
+      
+      // Users can remove their own blocks (unblock)
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.blockerId;
+      
+      // No updates allowed - block/unblock only
+      allow update: if false;
+    }
+    
+    // Error Logs Collection (Task 4.2)
+    match /error_logs/{errorId} {
+      // Users can create error logs for their own errors
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateErrorLog(request.resource.data)
+        && isWithinErrorLogRateLimit(request.auth.uid);
+      
+      // Users can read their own error logs
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+      
+      // Developers and admins can read all error logs
+      allow read: if request.auth != null 
+        && (isDeveloper(request.auth.uid) || isAdmin(request.auth.uid));
+      
+      // No updates or deletes - error logs are immutable
+      allow update, delete: if false;
+    }
+    
+    // Performance Metrics Collection
+    match /performance_metrics/{metricId} {
+      // Users can create performance metrics for their own sessions
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validatePerformanceMetric(request.resource.data);
+      
+      // Developers and admins can read performance metrics
+      allow read: if request.auth != null 
+        && (isDeveloper(request.auth.uid) || isAdmin(request.auth.uid));
+      
+      // No updates or deletes
+      allow update, delete: if false;
+    }
+    
+    // User Preferences Collection
+    match /user_preferences/{userId} {
+      // Users can manage their own preferences
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateUserPreferences(request.resource.data);
+    }
+    
+    // Privacy Settings Collection
+    match /privacy_settings/{userId} {
+      // Users can manage their own privacy settings
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validatePrivacySettings(request.resource.data);
+    }
+  }
+}
+
+// ============================================================================
+// VALIDATION FUNCTIONS FOR PROFILE SYSTEM
+// ============================================================================
+
+function validateProfileCreation(data) {
+  return data.keys().hasAll(['userId', 'createdAt', 'isPublic'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.createdAt is timestamp
+    && data.isPublic is bool
+    && (!data.keys().hasAny(['displayName']) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 50))
+    && (!data.keys().hasAny(['username']) || (data.username is string && data.username.size() >= 3 && data.username.size() <= 30 && data.username.matches('^[a-zA-Z0-9_]+$')))
+    && (!data.keys().hasAny(['bio']) || (data.bio is string && data.bio.size() <= 500))
+    && (!data.keys().hasAny(['avatarUrl']) || (data.avatarUrl is string && data.avatarUrl.matches('^https?://.*')))
+    && (!data.keys().hasAny(['website']) || (data.website is string && data.website.matches('^https?://.*')))
+    && (!data.keys().hasAny(['location']) || (data.location is string && data.location.size() <= 100))
+    && validateProfileContent(data);
+}
+
+function validateProfileUpdate(newData, oldData) {
+  return newData.userId == oldData.userId
+    && newData.createdAt == oldData.createdAt
+    && validateProfileCreation(newData)
+    && (!newData.keys().hasAny(['followersCount', 'followingCount', 'postsCount']) || 
+        (newData.followersCount == oldData.followersCount && 
+         newData.followingCount == oldData.followingCount && 
+         newData.postsCount == oldData.postsCount)); // Prevent manual manipulation of counts
+}
+
+function validateAnalyticsEvent(data) {
+  return data.keys().hasAll(['userId', 'eventType', 'timestamp', 'platform'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.eventType is string
+    && data.eventType in ['profile_viewed', 'challenge_joined', 'challenge_completed', 'challenge_created', 'follow_action', 'unfollow_action', 'profile_updated', 'achievement_unlocked']
+    && data.timestamp is timestamp
+    && data.platform is string
+    && data.platform in ['web', 'mobile', 'desktop']
+    && (!data.keys().hasAny(['data']) || data.data is map)
+    && (!data.keys().hasAny(['sessionId']) || data.sessionId is string);
+}
+
+function validateAnalyticsCache(data) {
+  return data.keys().hasAll(['userId', 'cachedAt', 'expiresAt'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.cachedAt is timestamp
+    && data.expiresAt is timestamp
+    && data.expiresAt > data.cachedAt
+    && (!data.keys().hasAny(['data']) || data.data is map);
+}
+
+function validateAchievement(data) {
+  return data.keys().hasAll(['userId', 'achievementId', 'title', 'description', 'unlockedAt', 'category'])
+    && data.userId is string
+    && data.achievementId is string
+    && data.title is string && data.title.size() >= 1 && data.title.size() <= 100
+    && data.description is string && data.description.size() >= 1 && data.description.size() <= 500
+    && data.unlockedAt is timestamp
+    && data.category in ['milestone', 'completion', 'streak', 'social', 'special']
+    && (!data.keys().hasAny(['isPublic']) || data.isPublic is bool)
+    && (!data.keys().hasAny(['iconName']) || data.iconName is string);
+}
+
+function validateFollowAction(data) {
+  return data.keys().hasAll(['followerId', 'followingId', 'createdAt'])
+    && data.followerId is string
+    && data.followerId == request.auth.uid
+    && data.followingId is string
+    && data.followerId != data.followingId // Can't follow yourself
+    && data.createdAt is timestamp
+    && (!data.keys().hasAny(['isPublic']) || data.isPublic is bool);
+}
+
+function validateUserReport(data) {
+  return data.keys().hasAll(['reporterId', 'reportedUserId', 'reason', 'createdAt'])
+    && data.reporterId is string
+    && data.reporterId == request.auth.uid
+    && data.reportedUserId is string
+    && data.reporterId != data.reportedUserId // Can't report yourself
+    && data.reason in ['inappropriate_content', 'spam', 'harassment', 'fake_account', 'violence', 'hate_speech', 'other']
+    && data.createdAt is timestamp
+    && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 1000))
+    && (!data.keys().hasAny(['status']) || data.status == 'pending');
+}
+
+function validateReportStatusUpdate(newData, oldData) {
+  return newData.reporterId == oldData.reporterId
+    && newData.reportedUserId == oldData.reportedUserId
+    && newData.reason == oldData.reason
+    && newData.createdAt == oldData.createdAt
+    && newData.keys().hasAll(['status', 'reviewedBy', 'reviewedAt'])
+    && newData.status in ['pending', 'reviewed', 'resolved', 'dismissed']
+    && newData.reviewedBy is string
+    && newData.reviewedAt is timestamp;
+}
+
+function validateBlockAction(data) {
+  return data.keys().hasAll(['blockerId', 'blockedUserId', 'createdAt'])
+    && data.blockerId is string
+    && data.blockerId == request.auth.uid
+    && data.blockedUserId is string
+    && data.blockerId != data.blockedUserId // Can't block yourself
+    && data.createdAt is timestamp
+    && (!data.keys().hasAny(['reason']) || data.reason is string);
+}
+
+function validateErrorLog(data) {
+  return data.keys().hasAll(['userId', 'errorType', 'context', 'timestamp'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.errorType is string
+    && data.context is string
+    && data.timestamp is timestamp
+    && (!data.keys().hasAny(['errorMessage']) || data.errorMessage is string)
+    && (!data.keys().hasAny(['stackTrace']) || data.stackTrace is string)
+    && (!data.keys().hasAny(['severity']) || data.severity in ['low', 'medium', 'high', 'critical'])
+    && (!data.keys().hasAny(['additionalData']) || data.additionalData is map);
+}
+
+function validatePerformanceMetric(data) {
+  return data.keys().hasAll(['userId', 'operation', 'duration', 'timestamp'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.operation is string
+    && data.duration is number && data.duration >= 0
+    && data.timestamp is timestamp
+    && (!data.keys().hasAny(['success']) || data.success is bool)
+    && (!data.keys().hasAny(['platform']) || data.platform in ['web', 'mobile', 'desktop']);
+}
+
+function validateUserPreferences(data) {
+  return data.keys().hasAll(['userId', 'updatedAt'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.updatedAt is timestamp
+    && (!data.keys().hasAny(['theme']) || data.theme in ['light', 'dark', 'system'])
+    && (!data.keys().hasAny(['language']) || data.language is string)
+    && (!data.keys().hasAny(['notifications']) || data.notifications is map);
+}
+
+function validatePrivacySettings(data) {
+  return data.keys().hasAll(['userId', 'updatedAt'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.updatedAt is timestamp
+    && (!data.keys().hasAny(['profileVisibility']) || data.profileVisibility in ['public', 'followers', 'private'])
+    && (!data.keys().hasAny(['analyticsOptOut']) || data.analyticsOptOut is bool)
+    && (!data.keys().hasAny(['dataRetention']) || data.dataRetention in ['standard', 'minimal', 'extended']);
+}
+
+function validateProfileContent(data) {
+  // Basic content moderation for profile data
+  let prohibitedWords = ['spam', 'scam', 'fake', 'illegal', 'hate', 'violence'];
+  
+  let displayName = data.keys().hasAny(['displayName']) ? data.displayName.lower() : '';
+  let bio = data.keys().hasAny(['bio']) ? data.bio.lower() : '';
+  let username = data.keys().hasAny(['username']) ? data.username.lower() : '';
+  
+  return !prohibitedWords.hasAny([word, word in displayName || word in bio || word in username]);
+}
+
+// ============================================================================
+// HELPER FUNCTIONS FOR ACCESS CONTROL
+// ============================================================================
+
+function isAdmin(userId) {
+  return exists(/databases/$(database)/documents/admin_users/$(userId));
+}
+
+function isModerator(userId) {
+  return exists(/databases/$(database)/documents/moderators/$(userId))
+    || isAdmin(userId);
+}
+
+function isDeveloper(userId) {
+  return exists(/databases/$(database)/documents/developers/$(userId))
+    || isAdmin(userId);
+}
+
+function isSystemUser(userId) {
+  return exists(/databases/$(database)/documents/system_users/$(userId));
+}
+
+function isFollowing(followerId, followingId) {
+  return exists(/databases/$(database)/documents/user_follows/$(followerId + '_' + followingId));
+}
+
+function isBlocked(userId, targetUserId) {
+  return exists(/databases/$(database)/documents/user_blocks/$(targetUserId + '_' + userId))
+    || exists(/databases/$(database)/documents/user_blocks/$(userId + '_' + targetUserId));
+}
+
+// ============================================================================
+// RATE LIMITING FUNCTIONS
+// ============================================================================
+
+function isWithinAnalyticsRateLimit(userId) {
+  // Allow up to 1000 analytics events per hour per user
+  // This is a simplified check - implement proper rate limiting server-side
+  return true;
+}
+
+function isWithinReportRateLimit(userId) {
+  // Allow up to 10 reports per day per user
+  // This is a simplified check - implement proper rate limiting server-side
+  return true;
+}
+
+function isWithinErrorLogRateLimit(userId) {
+  // Allow up to 100 error logs per hour per user
+  // This is a simplified check - implement proper rate limiting server-side
+  return true;
+}

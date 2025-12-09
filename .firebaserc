@@ -1,0 +1,8 @@
+{
+  "projects": {
+    "default": "challenger01",
+    "challenger-andriod-app-1": "challenger01"
+  },
+  "targets": {},
+  "etags": {}
+}

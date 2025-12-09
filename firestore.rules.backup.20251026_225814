@@ -1,0 +1,199 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Task 0.5: Internationalization Firebase Security Rules
+    // Handles locale-specific data, user language preferences, and localized content
+    
+    // User locale preferences collection
+    match /user_preferences/{userId} {
+      // Users can read and write their own locale preferences
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateLocalePreferences(request.resource.data);
+      
+      // Admin users can read all preferences for analytics
+      allow read: if request.auth != null 
+        && isAdmin(request.auth.uid);
+    }
+    
+    // Localized content collection for challenges, posts, etc.
+    match /localized_content/{contentId} {
+      // Public localized content can be read by anyone
+      allow read: if resource.data.isPublic == true;
+      
+      // Content creators can manage their localized content
+      allow create, update: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateLocalizedContent(request.resource.data);
+      
+      // Only creator can delete localized content
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Localized challenge content
+    match /challenges/{challengeId}/localizations/{locale} {
+      // Anyone can read public challenge localizations
+      allow read: if get(/databases/$(database)/documents/challenges/$(challengeId)).data.isPublic == true;
+      
+      // Challenge creator can manage localizations
+      allow create, update: if request.auth != null 
+        && request.auth.uid == get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorId
+        && validateChallengeLocalization(request.resource.data);
+      
+      // Only creator can delete localizations
+      allow delete: if request.auth != null 
+        && request.auth.uid == get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorId;
+    }
+    
+    // User-generated translations and community contributions
+    match /community_translations/{translationId} {
+      // Anyone can read approved translations
+      allow read: if resource.data.status == 'approved';
+      
+      // Authenticated users can submit translations
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.contributorId
+        && validateCommunityTranslation(request.resource.data);
+      
+      // Contributors can update their own pending translations
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.contributorId
+        && resource.data.status == 'pending'
+        && validateCommunityTranslation(request.resource.data);
+      
+      // Moderators can approve/reject translations
+      allow update: if request.auth != null 
+        && isModerator(request.auth.uid)
+        && request.resource.data.keys().hasOnly(['status', 'reviewedBy', 'reviewedAt']);
+    }
+    
+    // Locale-specific analytics and metrics
+    match /locale_analytics/{analyticsId} {
+      // Only system can write analytics data
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateLocaleAnalytics(request.resource.data);
+      
+      // Users can read their own analytics
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+      
+      // Admin users can read all analytics for insights
+      allow read: if request.auth != null 
+        && isAdmin(request.auth.uid);
+    }
+    
+    // RTL layout preferences and accessibility settings
+    match /accessibility_preferences/{userId} {
+      // Users can manage their own accessibility preferences
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && validateAccessibilityPreferences(request.resource.data);
+    }
+  }
+}
+
+// Validation functions for internationalization data
+
+function validateLocalePreferences(data) {
+  return data.keys().hasAll(['userId', 'preferredLocale', 'updatedAt'])
+    && data.userId is string
+    && data.preferredLocale is string
+    && data.preferredLocale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.updatedAt is timestamp
+    && (!data.keys().hasAny(['fallbackLocale']) || data.fallbackLocale in ['en', 'ar', 'es', 'fr', 'he'])
+    && (!data.keys().hasAny(['dateFormat']) || data.dateFormat is string)
+    && (!data.keys().hasAny(['timeFormat']) || data.timeFormat in ['12h', '24h'])
+    && (!data.keys().hasAny(['numberFormat']) || data.numberFormat is string);
+}
+
+function validateLocalizedContent(data) {
+  return data.keys().hasAll(['contentId', 'locale', 'title', 'creatorId', 'createdAt'])
+    && data.contentId is string
+    && data.locale is string
+    && data.locale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.title is string
+    && data.title.size() >= 1 && data.title.size() <= 200
+    && data.creatorId is string
+    && data.createdAt is timestamp
+    && (!data.keys().hasAny(['description']) || (data.description is string && data.description.size() <= 1000))
+    && (!data.keys().hasAny(['tags']) || (data.tags is list && data.tags.size() <= 10))
+    && (!data.keys().hasAny(['isPublic']) || data.isPublic is bool);
+}
+
+function validateChallengeLocalization(data) {
+  return data.keys().hasAll(['locale', 'title', 'description', 'translatedBy', 'translatedAt'])
+    && data.locale is string
+    && data.locale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.title is string
+    && data.title.size() >= 5 && data.title.size() <= 100
+    && data.description is string
+    && data.description.size() >= 10 && data.description.size() <= 500
+    && data.translatedBy is string
+    && data.translatedAt is timestamp
+    && (!data.keys().hasAny(['instructions']) || (data.instructions is string && data.instructions.size() <= 1000))
+    && (!data.keys().hasAny(['culturalNotes']) || (data.culturalNotes is string && data.culturalNotes.size() <= 500));
+}
+
+function validateCommunityTranslation(data) {
+  return data.keys().hasAll(['originalText', 'translatedText', 'sourceLocale', 'targetLocale', 'contributorId', 'submittedAt'])
+    && data.originalText is string
+    && data.originalText.size() >= 1 && data.originalText.size() <= 500
+    && data.translatedText is string
+    && data.translatedText.size() >= 1 && data.translatedText.size() <= 500
+    && data.sourceLocale is string
+    && data.sourceLocale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.targetLocale is string
+    && data.targetLocale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.sourceLocale != data.targetLocale
+    && data.contributorId is string
+    && data.submittedAt is timestamp
+    && (!data.keys().hasAny(['status']) || data.status in ['pending', 'approved', 'rejected'])
+    && (!data.keys().hasAny(['confidence']) || (data.confidence is number && data.confidence >= 0 && data.confidence <= 1));
+}
+
+function validateLocaleAnalytics(data) {
+  return data.keys().hasAll(['userId', 'locale', 'eventType', 'timestamp'])
+    && data.userId is string
+    && data.locale is string
+    && data.locale in ['en', 'ar', 'es', 'fr', 'he']
+    && data.eventType is string
+    && data.eventType in ['locale_changed', 'content_viewed', 'translation_used', 'rtl_toggled']
+    && data.timestamp is timestamp
+    && (!data.keys().hasAny(['sessionId']) || data.sessionId is string)
+    && (!data.keys().hasAny(['metadata']) || data.metadata is map);
+}
+
+function validateAccessibilityPreferences(data) {
+  return data.keys().hasAll(['userId', 'updatedAt'])
+    && data.userId is string
+    && data.updatedAt is timestamp
+    && (!data.keys().hasAny(['textDirection']) || data.textDirection in ['ltr', 'rtl', 'auto'])
+    && (!data.keys().hasAny(['fontSize']) || (data.fontSize is number && data.fontSize >= 0.8 && data.fontSize <= 2.0))
+    && (!data.keys().hasAny(['highContrast']) || data.highContrast is bool)
+    && (!data.keys().hasAny(['screenReader']) || data.screenReader is bool)
+    && (!data.keys().hasAny(['voiceOver']) || data.voiceOver is bool)
+    && (!data.keys().hasAny(['reducedMotion']) || data.reducedMotion is bool);
+}
+
+// Helper functions for role-based access control
+
+function isAdmin(userId) {
+  return exists(/databases/$(database)/documents/admin_users/$(userId));
+}
+
+function isModerator(userId) {
+  return exists(/databases/$(database)/documents/moderators/$(userId))
+    || isAdmin(userId);
+}
+
+// Rate limiting for translation submissions
+function isWithinTranslationRateLimit(userId) {
+  // Allow up to 10 translation submissions per hour per user
+  let recentSubmissions = get(/databases/$(database)/documents/rate_limits/translations_$(userId)).data;
+  return !exists(/databases/$(database)/documents/rate_limits/translations_$(userId))
+    || recentSubmissions.count < 10
+    || recentSubmissions.resetTime < request.time;
+}

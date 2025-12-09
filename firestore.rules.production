@@ -1,0 +1,605 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ============================================================================
+    // INTERNATIONALIZATION SECURITY RULES
+    // Handles locale-specific data, user language preferences, and localized content
+    // ============================================================================
+    
+    // User locale preferences collection
+    match /user_preferences/{userId} {
+      // Users can read and write their own locale preferences
+      allow read, write: if request.auth != null 
+        && request.auth.uid == userId
+        && (request.resource == null || validateLocalePreferences(request.resource.data));
+      
+      // Admin users can read all preferences for analytics
+      allow read: if request.auth != null && isAdmin(request.auth.uid);
+    }
+    
+    // Localized content collection for challenges, posts, etc.
+    match /localized_content/{contentId} {
+      // Public localized content can be read by anyone
+      allow read: if resource.data.isPublic == true;
+      
+      // Content creators can manage their localized content
+      allow create, update: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateLocalizedContent(request.resource.data);
+      
+      // Only creator can delete localized content
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Localized challenge content
+    match /challenges/{challengeId}/localizations/{locale} {
+      // Anyone can read public challenge localizations
+      allow read: if challengeIsPublic(challengeId);
+      
+      // Challenge creator can manage localizations
+      allow create, update: if request.auth != null 
+        && request.auth.uid == getChallengeCreator(challengeId)
+        && validateChallengeLocalization(request.resource.data);
+      
+      // Only creator can delete localizations
+      allow delete: if request.auth != null 
+        && request.auth.uid == getChallengeCreator(challengeId);
+    }
+
+    // ============================================================================
+    // CHALLENGE DISCOVERY AND SEARCH SECURITY RULES
+    // ============================================================================
+    
+    // Core Challenges Collection
+    match /challenges/{challengeId} {
+      // Read: Public challenges can be read by anyone, private only by participants
+      allow read: if resource.data.isPublic == true 
+        || (request.auth != null && (
+          request.auth.uid in resource.data.participants
+          || request.auth.uid == resource.data.creatorId
+        ));
+      
+      // Create: Only authenticated users can create challenges
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeCreation(request.resource.data)
+        && isWithinRateLimit('challenge_creation', request.auth.uid);
+      
+      // Update: Creator can update, participants can join/leave
+      allow update: if request.auth != null && (
+        (request.auth.uid == resource.data.creatorId && validateChallengeUpdate(request.resource.data, resource.data))
+        || (isJoiningChallenge(request.resource.data, resource.data) && canJoinChallenge(resource.data, request.auth.uid))
+        || (isLeavingChallenge(request.resource.data, resource.data) && request.auth.uid in resource.data.participants)
+      );
+      
+      // Delete: Only creator can delete, with restrictions
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && canDeleteChallenge(resource.data);
+    }
+    
+    // Challenge Progress Tracking
+    match /challenges/{challengeId}/progress/{userId} {
+      allow read: if request.auth != null && (
+        request.auth.uid == userId 
+        || request.auth.uid == getChallengeCreator(challengeId)
+        || challengeIsPublic(challengeId)
+      );
+      
+      allow write: if request.auth != null 
+        && request.auth.uid == userId
+        && userIsInChallenge(challengeId, userId)
+        && validateProgressUpdate(request.resource.data);
+    }
+
+    // ============================================================================
+    // PROFILE SYSTEM SECURITY RULES
+    // ============================================================================
+    
+    // User Profiles Collection
+    match /user_profiles/{userId} {
+      // Users can read their own profile and public profiles
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || resource.data.isPublic == true
+        || isFollowing(request.auth.uid, userId)
+      );
+      
+      // Users can only create and update their own profile
+      allow create: if request.auth != null 
+        && request.auth.uid == userId
+        && validateProfileCreation(request.resource.data);
+      
+      allow update: if request.auth != null 
+        && request.auth.uid == userId
+        && validateProfileUpdate(request.resource.data, resource.data);
+      
+      // Users can delete their own profile (soft delete recommended)
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // ============================================================================
+    // CORE COLLECTIONS - USERS AND POSTS
+    // ============================================================================
+    
+    // Users Collection (Core user data)
+    match /users/{userId} {
+      // Users can read their own data and public user data
+      allow read: if request.auth != null && (
+        request.auth.uid == userId
+        || resource.data.isPublic == true
+        || isFollowing(request.auth.uid, userId)
+      );
+      
+      // Users can create and update their own profile
+      allow create: if request.auth != null 
+        && request.auth.uid == userId
+        && validateUserData(request.resource.data);
+      
+      allow update: if request.auth != null 
+        && request.auth.uid == userId
+        && validateUserDataUpdate(request.resource.data, resource.data);
+      
+      // Users can delete their own profile
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // Posts Collection (Social media posts)
+    match /posts/{postId} {
+      // Anyone can read public posts, private posts only by author and followers
+      allow read: if resource.data.isPublic == true
+        || (request.auth != null && request.auth.uid == resource.data.authorId)
+        || (request.auth != null && resource.data.isPublic != false && isFollowing(request.auth.uid, resource.data.authorId));
+      
+      // Authenticated users can create posts
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.authorId
+        && validatePostCreation(request.resource.data)
+        && isWithinRateLimit('post_creation', request.auth.uid);
+      
+      // Authors can update their own posts
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.authorId
+        && validatePostUpdate(request.resource.data, resource.data);
+      
+      // Authors can delete their own posts
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.authorId;
+    }
+
+    // ============================================================================
+    // CHALLENGE NOTIFICATIONS AND MESSAGING SECURITY RULES
+    // ============================================================================
+
+    // Messages Collection
+    match /messages/{messageId} {
+      // Users can read messages from chats they participate in
+      allow read: if request.auth != null 
+        && request.auth.uid in getChatParticipants(resource.data.chatId);
+      
+      // Users can create messages in chats they participate in
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.senderId
+        && request.auth.uid in getChatParticipants(request.resource.data.chatId)
+        && validateMessageCreation(request.resource.data)
+        && isWithinRateLimit('message_creation', request.auth.uid);
+      
+      // Users can update their own messages (for editing)
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.senderId
+        && validateMessageUpdate(request.resource.data, resource.data);
+      
+      // Users can delete their own messages
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.senderId;
+    }
+
+    // Enhanced Chats Collection
+    match /chats/{chatId} {
+      // Users can read chats they are participants in
+      allow read: if request.auth != null 
+        && request.auth.uid in resource.data.participantIds;
+      
+      // Users can create chats (direct messages and challenge groups)
+      allow create: if request.auth != null 
+        && request.auth.uid in request.resource.data.participantIds
+        && validateChatCreation(request.resource.data)
+        && isWithinRateLimit('chat_creation', request.auth.uid);
+      
+      // Participants can update chat metadata
+      allow update: if request.auth != null 
+        && request.auth.uid in resource.data.participantIds
+        && validateChatUpdate(request.resource.data, resource.data);
+      
+      // No direct deletion - chats are archived instead
+      allow delete: if false;
+    }
+
+    // Notifications Collection
+    match /notifications/{notificationId} {
+      // Users can read their own notifications
+      allow read: if request.auth != null 
+        && request.auth.uid == resource.data.receiverId;
+      
+      // System and users can create notifications
+      allow create: if request.auth != null 
+        && (request.auth.uid == request.resource.data.senderId || isSystemUser(request.auth.uid))
+        && validateNotificationCreation(request.resource.data)
+        && isWithinRateLimit('notification_creation', request.auth.uid);
+      
+      // Users can update their own notifications (mark as read)
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.receiverId
+        && validateNotificationUpdate(request.resource.data, resource.data);
+      
+      // Users can delete their own notifications
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.receiverId;
+    }
+
+    // ============================================================================
+    // CHALLENGE MEDIA AND CONTENT CREATION SECURITY RULES
+    // ============================================================================
+    
+    // Challenge Media Collection
+    match /challenge_media/{mediaId} {
+      // Read: Media can be read by anyone if public, or by challenge participants if private
+      allow read: if resource.data.isPublic == true 
+        || (request.auth != null && (
+          request.auth.uid == resource.data.creatorId
+          || request.auth.uid in resource.data.allowedViewers
+          || (resource.data.challengeId != null && 
+              userIsInChallenge(resource.data.challengeId, request.auth.uid))
+        ));
+      
+      // Create: Only authenticated users can create media
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeMediaData(request.resource.data);
+      
+      // Update: Only creator can update their media
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && validateChallengeMediaUpdate(request.resource.data, resource.data);
+      
+      // Delete: Only creator can delete their media
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Challenge Stories Collection
+    match /challenge_stories/{storyId} {
+      // Read: Stories can be read by followers and challenge participants
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.creatorId
+        || request.auth.uid in resource.data.viewers
+        || (resource.data.challengeId != null && 
+            userIsInChallenge(resource.data.challengeId, request.auth.uid))
+      );
+      
+      // Create: Only authenticated users can create stories
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.creatorId
+        && validateChallengeStoryData(request.resource.data);
+      
+      // Update: Only creator can update story metadata
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId
+        && validateChallengeStoryUpdate(request.resource.data, resource.data);
+      
+      // Delete: Only creator can delete their stories
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.creatorId;
+    }
+    
+    // Challenge Progress Media
+    match /challenge_progress/{progressId}/media/{mediaId} {
+      // Read: Progress media can be read by challenge participants and creator
+      allow read: if request.auth != null && (
+        request.auth.uid == resource.data.userId
+        || (resource.data.challengeId != null && 
+            userIsInChallenge(resource.data.challengeId, request.auth.uid))
+      );
+      
+      // Create: Only the progress owner can create media
+      allow create: if request.auth != null 
+        && request.auth.uid == request.resource.data.userId
+        && validateProgressMediaData(request.resource.data);
+      
+      // Update: Only the progress owner can update
+      allow update: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+      
+      // Delete: Only the progress owner can delete
+      allow delete: if request.auth != null 
+        && request.auth.uid == resource.data.userId;
+    }
+
+    // ============================================================================
+    // SYSTEM AND UTILITY COLLECTIONS
+    // ============================================================================
+
+    // Health check collection (for connection testing)
+    match /health_check/{docId} {
+      allow read: if request.auth != null;
+      allow write: if false; // Only server can write
+    }
+
+    // Admin and system user collections
+    match /admin_users/{userId} {
+      allow read: if false; // Server-side only
+      allow write: if false;
+    }
+
+    match /system_users/{userId} {
+      allow read: if false; // Server-side only
+      allow write: if false;
+    }
+
+    // Rate limiting collection
+    match /rate_limits/{limitKey} {
+      allow read: if false; // Server-side only
+      allow write: if false;
+    }
+  }
+
+  // ============================================================================
+  // VALIDATION FUNCTIONS
+  // ============================================================================
+
+// Internationalization validation functions
+function validateLocalePreferences(data) {
+  return data.keys().hasAll(['userId', 'preferredLocale', 'updatedAt'])
+    && data.userId is string
+    && data.preferredLocale is string
+    && data.preferredLocale in ['en', 'ar', 'es', 'fr', 'he', 'de', 'it', 'pt', 'ru', 'zh']
+    && data.updatedAt is timestamp;
+}
+
+function validateLocalizedContent(data) {
+  return data.keys().hasAll(['contentId', 'locale', 'title', 'creatorId', 'createdAt'])
+    && data.contentId is string
+    && data.locale is string
+    && data.locale in ['en', 'ar', 'es', 'fr', 'he', 'de', 'it', 'pt', 'ru', 'zh']
+    && data.title is string
+    && data.title.size() >= 1 && data.title.size() <= 200
+    && data.creatorId is string
+    && data.createdAt is timestamp;
+}
+
+function validateChallengeLocalization(data) {
+  return data.keys().hasAll(['locale', 'title', 'description', 'translatedBy', 'translatedAt'])
+    && data.locale is string
+    && data.locale in ['en', 'ar', 'es', 'fr', 'he', 'de', 'it', 'pt', 'ru', 'zh']
+    && data.title is string
+    && data.title.size() >= 5 && data.title.size() <= 100
+    && data.description is string
+    && data.description.size() >= 10 && data.description.size() <= 500
+    && data.translatedBy is string
+    && data.translatedAt is timestamp;
+}
+
+// Challenge validation functions
+function validateChallengeCreation(data) {
+  return data.keys().hasAll(['title', 'description', 'type', 'creatorId', 'startDate', 'endDate', 'isPublic'])
+    && data.title is string && data.title.size() >= 5 && data.title.size() <= 100
+    && data.description is string && data.description.size() >= 10 && data.description.size() <= 500
+    && data.type in ['fitness', 'learning', 'creative', 'lifestyle', 'social', 'professional']
+    && data.creatorId is string && data.creatorId == request.auth.uid
+    && data.startDate is timestamp && data.endDate is timestamp
+    && data.endDate > data.startDate
+    && data.isPublic is bool;
+}
+
+function validateChallengeUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.type == oldData.type
+    && newData.startDate == oldData.startDate
+    && (newData.endDate == oldData.endDate || newData.endDate > request.time);
+}
+
+function validateProgressUpdate(data) {
+  return data.keys().hasAll(['userId', 'challengeId', 'completionPercentage', 'lastUpdate'])
+    && data.userId is string && data.userId == request.auth.uid
+    && data.challengeId is string
+    && data.completionPercentage is number
+    && data.completionPercentage >= 0 && data.completionPercentage <= 100
+    && data.lastUpdate is timestamp;
+}
+
+// Profile validation functions
+function validateProfileCreation(data) {
+  return data.keys().hasAll(['userId', 'createdAt', 'isPublic'])
+    && data.userId is string
+    && data.userId == request.auth.uid
+    && data.createdAt is timestamp
+    && data.isPublic is bool;
+}
+
+function validateProfileUpdate(newData, oldData) {
+  return newData.userId == oldData.userId
+    && newData.createdAt == oldData.createdAt;
+}
+
+// User data validation functions
+function validateUserData(data) {
+  return data.keys().hasAll(['uid', 'createdAt'])
+    && data.uid is string
+    && data.uid == request.auth.uid
+    && data.createdAt is timestamp;
+}
+
+function validateUserDataUpdate(newData, oldData) {
+  return newData.uid == oldData.uid
+    && newData.createdAt == oldData.createdAt;
+}
+
+// Post validation functions
+function validatePostCreation(data) {
+  return data.keys().hasAll(['authorId', 'createdAt', 'content'])
+    && data.authorId is string
+    && data.authorId == request.auth.uid
+    && data.createdAt is timestamp
+    && data.content is string
+    && data.content.size() >= 1 && data.content.size() <= 2000;
+}
+
+function validatePostUpdate(newData, oldData) {
+  return newData.authorId == oldData.authorId
+    && newData.createdAt == oldData.createdAt;
+}
+
+// Messaging validation functions
+function validateMessageCreation(data) {
+  return data.keys().hasAll(['senderId', 'chatId', 'content', 'timestamp'])
+    && data.senderId is string
+    && data.senderId == request.auth.uid
+    && data.chatId is string
+    && data.content is string
+    && data.content.size() >= 1 && data.content.size() <= 2000
+    && data.timestamp is timestamp;
+}
+
+function validateMessageUpdate(newData, oldData) {
+  return newData.senderId == oldData.senderId
+    && newData.chatId == oldData.chatId
+    && newData.timestamp == oldData.timestamp;
+}
+
+function validateChatCreation(data) {
+  return data.keys().hasAll(['participantIds', 'createdAt', 'lastMessageAt'])
+    && data.participantIds is list
+    && data.participantIds.size() >= 2 && data.participantIds.size() <= 50
+    && request.auth.uid in data.participantIds
+    && data.createdAt is timestamp
+    && data.lastMessageAt is timestamp;
+}
+
+function validateChatUpdate(newData, oldData) {
+  return newData.createdAt == oldData.createdAt;
+}
+
+function validateNotificationCreation(data) {
+  return data.keys().hasAll(['senderId', 'receiverId', 'type', 'message', 'timestamp'])
+    && data.senderId is string
+    && data.receiverId is string
+    && data.type is string
+    && data.message is string
+    && data.message.size() >= 1 && data.message.size() <= 500
+    && data.timestamp is timestamp;
+}
+
+function validateNotificationUpdate(newData, oldData) {
+  return newData.senderId == oldData.senderId
+    && newData.receiverId == oldData.receiverId
+    && newData.type == oldData.type
+    && newData.timestamp == oldData.timestamp;
+}
+
+// Media validation functions
+function validateChallengeMediaData(data) {
+  return data.keys().hasAll(['creatorId', 'mediaType', 'challengeId', 'createdAt'])
+    && data.creatorId is string
+    && data.mediaType in ['image', 'video', 'story', 'progress']
+    && data.challengeId is string
+    && data.createdAt is timestamp;
+}
+
+function validateChallengeStoryData(data) {
+  return data.keys().hasAll(['creatorId', 'storyType', 'challengeId', 'createdAt'])
+    && data.creatorId is string
+    && data.storyType in ['progress', 'milestone', 'invitation', 'completion']
+    && data.challengeId is string
+    && data.createdAt is timestamp;
+}
+
+function validateChallengeMediaUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.challengeId == oldData.challengeId
+    && newData.mediaType == oldData.mediaType;
+}
+
+function validateChallengeStoryUpdate(newData, oldData) {
+  return newData.creatorId == oldData.creatorId
+    && newData.challengeId == oldData.challengeId
+    && newData.storyType == oldData.storyType;
+}
+
+function validateProgressMediaData(data) {
+  return data.keys().hasAll(['userId', 'challengeId', 'progressId', 'createdAt'])
+    && data.userId is string
+    && data.challengeId is string
+    && data.progressId is string
+    && data.createdAt is timestamp;
+}
+
+  // ============================================================================
+  // HELPER FUNCTIONS
+  // ============================================================================
+
+  function isAdmin(userId) {
+    return exists(/databases/$(database)/documents/admin_users/$(userId));
+  }
+
+  function isSystemUser(userId) {
+    return exists(/databases/$(database)/documents/system_users/$(userId));
+  }
+
+  function isFollowing(followerId, followingId) {
+    return exists(/databases/$(database)/documents/user_follows/$(followerId + '_' + followingId));
+  }
+
+  // Challenge helper functions
+  function challengeIsPublic(challengeId) {
+    return exists(/databases/$(database)/documents/challenges/$(challengeId)) &&
+      get(/databases/$(database)/documents/challenges/$(challengeId)).data.isPublic == true;
+  }
+
+  function getChallengeCreator(challengeId) {
+    return get(/databases/$(database)/documents/challenges/$(challengeId)).data.creatorId;
+  }
+
+  function userIsInChallenge(challengeId, userId) {
+    return exists(/databases/$(database)/documents/challenges/$(challengeId)) &&
+      userId in get(/databases/$(database)/documents/challenges/$(challengeId)).data.participants;
+  }
+
+  function getChatParticipants(chatId) {
+    return get(/databases/$(database)/documents/chats/$(chatId)).data.participantIds;
+  }
+
+  // Challenge business logic functions
+  function canJoinChallenge(challengeData, userId) {
+    return challengeData.status == 'active'
+      && challengeData.isPublic == true
+      && !(userId in challengeData.participants)
+      && challengeData.startDate <= request.time
+      && challengeData.endDate > request.time;
+  }
+
+  function isJoiningChallenge(newData, oldData) {
+    return newData.participants.size() == oldData.participants.size() + 1
+      && request.auth.uid in newData.participants
+      && !(request.auth.uid in oldData.participants);
+  }
+
+  function isLeavingChallenge(newData, oldData) {
+    return newData.participants.size() == oldData.participants.size() - 1
+      && !(request.auth.uid in newData.participants)
+      && request.auth.uid in oldData.participants;
+  }
+
+  function canDeleteChallenge(challengeData) {
+    return challengeData.status in ['draft', 'cancelled']
+      || (challengeData.participants.size() == 0 && challengeData.status == 'active');
+  }
+
+  // Rate limiting function (simplified - implement proper server-side rate limiting)
+  function isWithinRateLimit(operation, userId) {
+    // This is a simplified version - implement proper rate limiting server-side
+    // For now, we allow all operations but recommend implementing proper rate limiting
+    return true;
+  }
+}

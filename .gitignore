@@ -1,0 +1,120 @@
+# ===============================
+# Flutter / Dart / Pub
+# ===============================
+.dart_tool/
+.packages
+.pub-cache/
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+.pubspec.lock.bak
+
+# Generated files
+*.g.dart
+*.freezed.dart
+*.mocks.dart
+*.gr.dart
+*.config.dart
+*.chopper.dart
+*.retrofit.dart
+
+# iOS / Android build artifacts
+ios/Flutter/Flutter.framework
+ios/Flutter/Flutter.podspec
+ios/Pods/
+ios/Runner.xcworkspace/
+ios/build/
+android/app/build/
+android/build/
+
+# Web / Windows / MacOS / Linux build directories
+web/build/
+windows/build/
+macos/build/
+linux/build/
+
+
+# ===============================
+# Firebase / Environment / Secrets
+# ===============================
+.env
+.env.local
+.env.production
+.env.staging
+*.pem
+*.p12
+*.keystore
+google-services.json
+GoogleService-Info.plist
+firebase_app_id_file.json
+firebase-debug.log
+firestore-debug.log
+
+# ===============================
+# OS / IDE / Editor
+# ===============================
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+*.class
+*.log
+*.pyc
+*.swp
+*~
+.fuse_hidden*
+.nfs*
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.history/
+.atom/
+.swiftpm/
+
+# ===============================
+# Node / JS dependencies
+# ===============================
+node_modules/
+test/node_modules/
+yarn.lock
+package-lock.json.bak
+
+# ===============================
+# Docs / Examples
+# ===============================
+docs/
+examples/
+
+# ===============================
+# Tests (exclude everything except helpers if needed)
+# ===============================
+test/
+# If you want to keep helpers, uncomment below:
+# !test/helpers/**/*
+# If you want all tests ignored, leave as above
+
+# ===============================
+# Performance / profiling / temp
+# ===============================
+*.trace
+*.profile
+*.timeline
+*.tmp
+*.temp
+
+# ===============================
+# Keep essential configs for Flutter project
+# ===============================
+!firebase.json
+!firestore.rules
+!firestore.indexes.json
+!pubspec.yaml
+
+# Ignore large build artifacts that may be produced during local builds
+*.apk
+*.aab
+**/kernel_blob.bin

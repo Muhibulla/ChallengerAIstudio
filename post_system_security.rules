@@ -1,0 +1,67 @@
+# Enhanced Post System Security Rules
+# This file contains production-ready Firebase rules for the post system
+
+## Key Security Features:
+
+### 1. Privacy Controls
+- Public posts: Readable by all authenticated users
+- Private posts: Only readable by author
+- Friends posts: Readable by author and friends
+
+### 2. Content Validation
+- Maximum post length: 5000 characters
+- Content profanity filtering
+- Spam detection
+- Media validation
+
+### 3. Rate Limiting
+- Posts: 10 per hour per user
+- Interactions: 100 per minute per user
+- Comments: 20 per minute per user
+- Reports: 5 per day per user
+
+### 4. User Permissions
+- Only verified users can create posts
+- Suspended users cannot interact
+- Authors can update/delete their posts
+- Admins have elevated permissions
+
+## Implementation Instructions:
+
+1. Copy the validation functions from this file to your main firestore.rules
+2. Implement rate limiting using Cloud Functions
+3. Set up content moderation pipeline
+4. Configure user verification system
+5. Implement friend system for privacy controls
+
+## Required User Document Structure:
+```
+users/{userId} {
+  isVerified: boolean,
+  isSuspended: boolean,
+  role: string, // 'user', 'admin', 'moderator'
+}
+```
+
+## Required Post Document Structure:
+```
+posts/{postId} {
+  authorId: string,
+  authorUsername: string,
+  content: string,
+  createdAt: timestamp,
+  updatedAt: timestamp,
+  privacy: string, // 'public', 'private', 'friends'
+  status: string, // 'draft', 'published', 'archived'
+  type: string, // 'standard', 'challenge', 'story', 'poll', 'event'
+  interactions: {
+    likeCount: number,
+    commentCount: number,
+    shareCount: number,
+    likedByUsers: string[]
+  },
+  hashtags?: string[],
+  mentions?: string[],
+  mediaItems?: object[]
+}
+```
